@@ -32,20 +32,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - profile: s26-safe
+          - profile: s26-v2-safe
             macro: FEX_S26_PROFILE_SAFE
+            extra_defines: ''
             tso: 'true'
             half_barrier: 'true'
             x87_reduced: 'false'
             disk_cache: 'false'
-          - profile: s26-fast
+          - profile: s26-v2-fast
             macro: FEX_S26_PROFILE_FAST
+            extra_defines: '-DFEX_S26_ENABLE_AFP=1'
             tso: 'false'
             half_barrier: 'false'
             x87_reduced: 'true'
             disk_cache: 'false'
-          - profile: s26-fast-cache
+          - profile: s26-v2-fast-cache
             macro: FEX_S26_PROFILE_FAST_CACHE
+            extra_defines: '-DFEX_S26_ENABLE_AFP=1'
             tso: 'false'
             half_barrier: 'false'
             x87_reduced: 'true'
@@ -54,6 +57,7 @@ jobs:
     env:
       PROFILE: ${{ matrix.profile }}
       MACRO: ${{ matrix.macro }}
+      EXTRA_DEFINES: ${{ matrix.extra_defines }}
       LAYOUT: ${{ github.event.inputs.package_layout || 'root' }}
 
     steps:
@@ -128,10 +132,10 @@ jobs:
               -DENABLE_JEMALLOC_GLIBC_ALLOC=False \
               -DBUILD_TESTING=False \
               -DRANGES_NATIVE=OFF \
-              -DTUNE_ARCH=generic \
+              -DTUNE_ARCH="armv8.4-a+lse+rcpc+flagm+dotprod+fp16" \
               -DTUNE_CPU=none \
-              -DCMAKE_C_FLAGS="-mtune=c1-pro -D${MACRO}=1" \
-              -DCMAKE_CXX_FLAGS="-mtune=c1-pro -D${MACRO}=1"
+              -DCMAKE_C_FLAGS="-mtune=c1-ultra -DS26_EXYNOS2600_SAFE_JIT=1 -D${MACRO}=1 ${EXTRA_DEFINES}" \
+              -DCMAKE_CXX_FLAGS="-mtune=c1-ultra -DS26_EXYNOS2600_SAFE_JIT=1 -D${MACRO}=1 ${EXTRA_DEFINES}"
             cmake --build build_${TARGET}
           done
 
@@ -142,15 +146,16 @@ jobs:
             echo "$T: FEX_HAS_PRESERVE_ALL_ATTR=1 OK"
           done
 
-      - name: Gate 2 - mtune c1-pro, no ARMv9.3
+      - name: Gate 2 - ARMv8.4 + c1-ultra tune
         run: |
           for T in arm64ec wow64; do
-            grep -q -- '-mtune=c1-pro' build_$T/build.ninja || { echo "::error::-mtune=c1-pro missing in $T"; exit 1; }
-            if grep -q -- 'armv9' build_$T/build.ninja; then echo "::error::armv9 flag found in $T"; exit 1; fi
-            echo "$T: mtune OK ($(grep -o -- '-march=[^ ]*' build_$T/build.ninja | sort -u | tr '\n' ' '))"
+            grep -q -- '-march=armv8.4-a' build_$T/build.ninja || { echo "::error::-march=armv8.4-a missing in $T"; exit 1; }
+            grep -q -- '-mtune=c1-ultra' build_$T/build.ninja || { echo "::error::-mtune=c1-ultra missing in $T"; exit 1; }
+            if grep -qE -- '-mcpu=|armv9' build_$T/build.ninja; then echo "::error::-mcpu or armv9 found in $T"; exit 1; fi
+            echo "$T: arch OK ($(grep -o -- '-march=[^ ]*' build_$T/build.ninja | sort -u | tr '\n' ' '))"
           done
 
-      - name: Strip debug & Gate 3 - no SVE instructions
+      - name: Strip debug & Gates 3+4 - no SVE/MOPS, LSE present
         run: |
           set -euo pipefail
           mkdir -p out
@@ -159,8 +164,12 @@ jobs:
           for D in out/libarm64ecfex.dll out/libwow64fex.dll; do
             llvm-strip --strip-debug "$D"
             N=$(llvm-objdump -d "$D" | grep -cE '\bz[0-9]+\.|\bp[0-9]+/' || true)
-            echo "$D: $(stat -c %s "$D") bytes, SVE matches: $N"
+            M=$(llvm-objdump -d "$D" | grep -cE '\b(cpyp|cpym|cpye|setp|setm|sete|cpyfp|setgp)\b' || true)
+            L=$(llvm-objdump -d "$D" | grep -cE '\b(ldadd|cas|swp)[a-z]*\b' || true)
+            echo "$D: $(stat -c %s "$D") bytes, SVE matches: $N, MOPS matches: $M, LSE matches: $L"
             [ "$N" -eq 0 ] || { echo "::error::SVE instructions found in $D"; exit 1; }
+            [ "$M" -eq 0 ] || { echo "::error::MOPS instructions found in $D"; exit 1; }
+            [ "$L" -gt 0 ] || { echo "::error::No LSE atomics found in $D (Gate 4)"; exit 1; }
           done
 
       - name: Stage package

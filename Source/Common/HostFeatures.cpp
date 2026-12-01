@@ -640,6 +640,29 @@ void FetchHostFeatures(FEX::CPUFeatures& Features, FEXCore::HostFeatures& HostFe
   HostFeatures.SupportsFloatExceptions = true;
 #endif
 
+#if defined(S26_EXYNOS2600_SAFE_JIT)
+  // 100% EL0-safe Armv8.1-8.7 JIT fallback for Exynos 2600 (C1-Ultra / C1-Pro)
+  // No EL0 mrs, no FEAT_MOPS, no FEAT_CSSC, no SVE/SVE2, no LDAPUR (TSOImm9).
+  HostFeatures.SupportsCRC = true;     // FEAT_CRC32
+  HostFeatures.SupportsAtomics = true; // FEAT_LSE (Armv8.1)
+  HostFeatures.SupportsRCPC = true;    // FEAT_LRCPC (Armv8.3)
+  HostFeatures.SupportsFlagM = true;   // FEAT_FlagM (Armv8.4)
+  HostFeatures.SupportsFlagM2 = true;  // FEAT_FlagM2 (Armv8.5)
+  HostFeatures.SupportsFRINTTS = true; // FEAT_FRINTTS (Armv8.5)
+  HostFeatures.SupportsFCMA = true;    // FEAT_FCMA (Armv8.3)
+  HostFeatures.SupportsRPRES = true;   // FEAT_RPRES (Armv8.7/v9.2)
+  HostFeatures.SupportsDotProd = true; // FEAT_DotProd (Armv8.4)
+
+#if defined(FEX_S26_ENABLE_AFP)
+  // FEAT_AFP (Armv8.7/v9.2): Linux 6.12 saves/restores full FPCR across context switches
+  HostFeatures.SupportsAFP = true;
+#endif
+
+  // Hard safety guardrails:
+  HostFeatures.SupportsMOPS = false;    // Avoid EL2 HCRX_EL2.MSCEn SIGILL boot hang
+  HostFeatures.SupportsTSOImm9 = false; // Arm Erratum 3877900 on C1-Ultra/C1-Pro
+#endif
+
   HandleErrata(&HostFeatures, MIDR);
   OverrideFeatures(&HostFeatures, ForceSVEWidth());
 }
