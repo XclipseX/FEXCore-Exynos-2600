@@ -1,0 +1,193 @@
+name: Build FEX Exynos 2600 (GameHub)
+
+on:
+  workflow_dispatch:
+    inputs:
+      package_layout:
+        description: 'Package layout'
+        type: choice
+        options:
+          - root
+          - system32
+        default: root
+  push:
+    branches:
+      - main
+      - master
+      - 'exynos2600*'
+      - 'claude/**'
+      - 'ccr-*'
+
+permissions:
+  contents: read
+
+env:
+  LLVM_MINGW_VER: '20261117'
+  FEX_VER: '2611.1'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: s26-safe
+            macro: FEX_S26_PROFILE_SAFE
+            tso: 'true'
+            half_barrier: 'true'
+            x87_reduced: 'false'
+            disk_cache: 'false'
+          - profile: s26-fast
+            macro: FEX_S26_PROFILE_FAST
+            tso: 'false'
+            half_barrier: 'false'
+            x87_reduced: 'true'
+            disk_cache: 'false'
+          - profile: s26-fast-cache
+            macro: FEX_S26_PROFILE_FAST_CACHE
+            tso: 'false'
+            half_barrier: 'false'
+            x87_reduced: 'true'
+            disk_cache: 'true'
+
+    env:
+      PROFILE: ${{ matrix.profile }}
+      MACRO: ${{ matrix.macro }}
+      LAYOUT: ${{ github.event.inputs.package_layout || 'root' }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Checkout submodules
+        run: |
+          git submodule sync --recursive
+          git submodule update --init --depth 1
+
+      - name: Install host packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake python3
+
+      - name: Install llvm-mingw
+        run: |
+          set -euo pipefail
+          NAME=llvm-mingw-${LLVM_MINGW_VER}-ucrt-ubuntu-22.04-x86_64
+          curl -fL --retry 3 -o /tmp/llvm-mingw.tar.xz \
+            "https://github.com/mstorsjo/llvm-mingw/releases/download/${LLVM_MINGW_VER}/${NAME}.tar.xz"
+          sudo mkdir -p /opt/llvm-mingw
+          sudo tar -xJf /tmp/llvm-mingw.tar.xz -C /opt/llvm-mingw --strip-components=1
+          # Workaround for mstorsjo/llvm-mingw#576
+          if [ ! -e /opt/llvm-mingw/arm64ec-w64-mingw32 ]; then
+            sudo ln -s aarch64-w64-mingw32 /opt/llvm-mingw/arm64ec-w64-mingw32
+          fi
+          echo "/opt/llvm-mingw/bin" >> "$GITHUB_PATH"
+          /opt/llvm-mingw/bin/clang --version
+
+      - name: Bake profile defaults into Config.json.in
+        env:
+          TSO: ${{ matrix.tso }}
+          HALF_BARRIER: ${{ matrix.half_barrier }}
+          X87_REDUCED: ${{ matrix.x87_reduced }}
+          DISK_CACHE: ${{ matrix.disk_cache }}
+        run: |
+          python3 - <<'EOF'
+          import json, os
+          p = "FEXCore/Source/Interface/Config/Config.json.in"
+          with open(p) as f:
+              data = json.load(f)
+          o = data["Options"]
+          o["Hacks"]["TSOEnabled"]["Default"] = os.environ["TSO"]
+          o["Hacks"]["HalfBarrierTSOEnabled"]["Default"] = os.environ["HALF_BARRIER"]
+          o["Hacks"]["X87ReducedPrecision"]["Default"] = os.environ["X87_REDUCED"]
+          o["CPU"]["DiskCache"]["Default"] = os.environ["DISK_CACHE"]
+          with open(p, "w") as f:
+              json.dump(data, f, indent=2)
+              f.write("\n")
+          for sec, k in [("Hacks","TSOEnabled"),("Hacks","HalfBarrierTSOEnabled"),("Hacks","X87ReducedPrecision"),
+                         ("CPU","DiskCache"),("Hacks","VectorTSOEnabled"),("Hacks","MemcpySetTSOEnabled")]:
+              print(f"{sec}.{k} = {o[sec][k]['Default']}")
+          EOF
+
+      - name: Configure & build (arm64ec + wow64)
+        run: |
+          set -euo pipefail
+          for TARGET in arm64ec wow64; do
+            if [ "$TARGET" = arm64ec ]; then TRIPLE=arm64ec-w64-mingw32; else TRIPLE=aarch64-w64-mingw32; fi
+            cmake -S . -B build_${TARGET} -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_TOOLCHAIN_FILE=Data/CMake/toolchain_mingw.cmake \
+              -DMINGW_TRIPLE=${TRIPLE} \
+              -DCMAKE_INSTALL_LIBDIR=/usr/lib/wine/aarch64-windows \
+              -DCMAKE_INSTALL_PREFIX=/usr \
+              -DENABLE_LTO=False \
+              -DENABLE_ASSERTIONS=False \
+              -DENABLE_JEMALLOC_GLIBC_ALLOC=False \
+              -DBUILD_TESTING=False \
+              -DRANGES_NATIVE=OFF \
+              -DTUNE_ARCH="armv9.3-a+nosve+nosve2+nosme" \
+              -DTUNE_CPU=none \
+              -DCMAKE_C_FLAGS="-mtune=c1-pro -D${MACRO}=1" \
+              -DCMAKE_CXX_FLAGS="-mtune=c1-pro -D${MACRO}=1"
+            cmake --build build_${TARGET}
+          done
+
+      - name: Gate 1 - preserve_all
+        run: |
+          for T in arm64ec wow64; do
+            grep -q 'FEX_HAS_PRESERVE_ALL_ATTR=1' build_$T/build.ninja || { echo "::error::FEX_HAS_PRESERVE_ALL_ATTR=1 missing in $T"; exit 1; }
+            echo "$T: FEX_HAS_PRESERVE_ALL_ATTR=1 OK"
+          done
+
+      - name: Gate 2 - ARMv9.3 no-SVE march
+        run: |
+          for T in arm64ec wow64; do
+            grep -q -- '-march=armv9.3-a+nosve+nosve2+nosme' build_$T/build.ninja || { echo "::error::armv9.3 march missing in $T"; exit 1; }
+            if grep -q -- '-march=armv8-a+crc' build_$T/build.ninja; then echo "::error::armv8-a+crc found in $T"; exit 1; fi
+            echo "$T: march OK"
+          done
+
+      - name: Strip & Gate 3 - no SVE instructions
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cp "$(find build_arm64ec -name libarm64ecfex.dll | head -1)" out/
+          cp "$(find build_wow64 -name libwow64fex.dll | head -1)" out/
+          for D in out/libarm64ecfex.dll out/libwow64fex.dll; do
+            llvm-strip --strip-all "$D"
+            N=$(llvm-objdump -d "$D" | grep -cE '\bz[0-9]+\.|\bp[0-9]+/' || true)
+            echo "$D: $(stat -c %s "$D") bytes, SVE matches: $N"
+            [ "$N" -eq 0 ] || { echo "::error::SVE instructions found in $D"; exit 1; }
+          done
+
+      - name: Stage package
+        run: |
+          set -euo pipefail
+          STAGE=stage/FEX-${FEX_VER}-${PROFILE}
+          mkdir -p "$STAGE"
+          if [ "$LAYOUT" = system32 ]; then
+            mkdir -p "$STAGE/system32"
+            cp out/*.dll "$STAGE/system32/"
+            cat > "$STAGE/profile.json" <<EOF
+          {
+            "name": "FEX-${FEX_VER}-${PROFILE}",
+            "version": "${FEX_VER}",
+            "profile": "${PROFILE}",
+            "commit": "${GITHUB_SHA}"
+          }
+          EOF
+          else
+            cp out/*.dll "$STAGE/"
+          fi
+          find stage -type f -exec ls -l {} \;
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FEX-${{ env.FEX_VER }}-${{ matrix.profile }}-GameHub
+          path: stage/FEX-${{ env.FEX_VER }}-${{ matrix.profile }}
+          compression-level: 6
+          if-no-files-found: error
