@@ -12,7 +12,13 @@
 #endif
 
 namespace FEXCore::CPU {
+#if defined(FEX_S26_PROFILE_FAST) || defined(FEX_S26_PROFILE_FAST_CACHE)
+static constexpr size_t INITIAL_CODE_SIZE = 1024 * 1024 * 64;
+#elif defined(FEX_S26_PROFILE_SAFE)
+static constexpr size_t INITIAL_CODE_SIZE = 1024 * 1024 * 32;
+#else
 static constexpr size_t INITIAL_CODE_SIZE = 1024 * 1024 * 16;
+#endif
 // We don't want to move above 128MB atm because that means we will have to encode longer jumps
 static constexpr size_t MAX_CODE_SIZE = 1024 * 1024 * 128;
 

@@ -448,6 +448,7 @@ static void HandleErrata(FEXCore::HostFeatures* HostFeatures, uint64_t MIDR) {
   constexpr uint32_t PartNum_X3 = 0xd4e;
   constexpr uint32_t PartNum_X4 = 0xd82;
   constexpr uint32_t PartNum_X925 = 0xd85;
+  constexpr uint32_t PartNum_C1Pro = 0xd8b;
   constexpr uint32_t PartNum_C1Ultra = 0xd8c;
   constexpr uint32_t PartNum_C1Premium = 0xd90;
 
@@ -502,7 +503,8 @@ static void HandleErrata(FEXCore::HostFeatures* HostFeatures, uint64_t MIDR) {
     bool IgnoreLRCPC2 = (Core_MIDR_Implementer == Implementer_ARM) &&
                         ((Core_MIDR_PartNum == PartNum_V2) || (Core_MIDR_PartNum == PartNum_V3) || (Core_MIDR_PartNum == PartNum_X3) ||
                          (Core_MIDR_PartNum == PartNum_X4) || (Core_MIDR_PartNum == PartNum_X925) || (Core_MIDR_PartNum == PartNum_V3AE) ||
-                         (Core_MIDR_PartNum == PartNum_C1Ultra) || (Core_MIDR_PartNum == PartNum_C1Premium));
+                         (Core_MIDR_PartNum == PartNum_C1Pro) || (Core_MIDR_PartNum == PartNum_C1Ultra) ||
+                         (Core_MIDR_PartNum == PartNum_C1Premium));
 
     if (IgnoreLRCPC2) {
       HostFeatures->SupportsTSOImm9 = false;

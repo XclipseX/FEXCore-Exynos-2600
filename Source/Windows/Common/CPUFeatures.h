@@ -34,5 +34,5 @@ private:
   SYSTEM_CPU_INFORMATION CpuInfo {};
 };
 
-FEX::CPUFeatures FetchCPUFeatures();
+FEX::CPUFeatures FetchCPUFeatures(bool IsWine);
 } // namespace FEX::Windows

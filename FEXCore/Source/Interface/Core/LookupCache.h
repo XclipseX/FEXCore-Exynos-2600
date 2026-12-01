@@ -462,7 +462,13 @@ private:
 
   // Start with 8k entries in L1 to give 128KB of L1 cache to each thread.
   // Max out at 1 million entries to give each thread 16MB of L1 cache maximum.
-  constexpr static size_t MIN_L1_ENTRIES = 8 * 1024;        // Must be a power of 2
+#if defined(FEX_S26_PROFILE_FAST) || defined(FEX_S26_PROFILE_FAST_CACHE)
+  constexpr static size_t MIN_L1_ENTRIES = 64 * 1024; // 1 MB per thread (power of 2)
+#elif defined(FEX_S26_PROFILE_SAFE)
+  constexpr static size_t MIN_L1_ENTRIES = 32 * 1024; // 512 KB per thread (power of 2)
+#else
+  constexpr static size_t MIN_L1_ENTRIES = 8 * 1024;  // Must be a power of 2
+#endif
   constexpr static size_t MAX_L1_ENTRIES = 1 * 1024 * 1024; // Must be a power of 2
 
   constexpr static size_t CODE_SIZE = 128 * 1024 * 1024;
