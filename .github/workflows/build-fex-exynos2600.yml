@@ -128,7 +128,7 @@ jobs:
               -DENABLE_JEMALLOC_GLIBC_ALLOC=False \
               -DBUILD_TESTING=False \
               -DRANGES_NATIVE=OFF \
-              -DTUNE_ARCH="armv9.3-a+nosve+nosve2+nosme" \
+              -DTUNE_ARCH=generic \
               -DTUNE_CPU=none \
               -DCMAKE_C_FLAGS="-mtune=c1-pro -D${MACRO}=1" \
               -DCMAKE_CXX_FLAGS="-mtune=c1-pro -D${MACRO}=1"
@@ -142,22 +142,22 @@ jobs:
             echo "$T: FEX_HAS_PRESERVE_ALL_ATTR=1 OK"
           done
 
-      - name: Gate 2 - ARMv9.3 no-SVE march
+      - name: Gate 2 - mtune c1-pro, no ARMv9.3
         run: |
           for T in arm64ec wow64; do
-            grep -q -- '-march=armv9.3-a+nosve+nosve2+nosme' build_$T/build.ninja || { echo "::error::armv9.3 march missing in $T"; exit 1; }
-            if grep -q -- '-march=armv8-a+crc' build_$T/build.ninja; then echo "::error::armv8-a+crc found in $T"; exit 1; fi
-            echo "$T: march OK"
+            grep -q -- '-mtune=c1-pro' build_$T/build.ninja || { echo "::error::-mtune=c1-pro missing in $T"; exit 1; }
+            if grep -q -- 'armv9' build_$T/build.ninja; then echo "::error::armv9 flag found in $T"; exit 1; fi
+            echo "$T: mtune OK ($(grep -o -- '-march=[^ ]*' build_$T/build.ninja | sort -u | tr '\n' ' '))"
           done
 
-      - name: Strip & Gate 3 - no SVE instructions
+      - name: Strip debug & Gate 3 - no SVE instructions
         run: |
           set -euo pipefail
           mkdir -p out
           cp "$(find build_arm64ec -name libarm64ecfex.dll | head -1)" out/
           cp "$(find build_wow64 -name libwow64fex.dll | head -1)" out/
           for D in out/libarm64ecfex.dll out/libwow64fex.dll; do
-            llvm-strip --strip-all "$D"
+            llvm-strip --strip-debug "$D"
             N=$(llvm-objdump -d "$D" | grep -cE '\bz[0-9]+\.|\bp[0-9]+/' || true)
             echo "$D: $(stat -c %s "$D") bytes, SVE matches: $N"
             [ "$N" -eq 0 ] || { echo "::error::SVE instructions found in $D"; exit 1; }

@@ -39,40 +39,22 @@ namespace FEX::Windows {
     return Result;                                   \
   }
 GetSysReg(DCZID_EL0, DCZID_EL0);
-// Fallbacks for Wine, where the registry may not expose ID registers.
-// Linux traps and emulates EL0 reads of these registers.
-GetSysReg(ID_AA64ISAR0_EL1, s3_0_c0_c6_0);
-GetSysReg(ID_AA64ISAR1_EL1, s3_0_c0_c6_1);
-GetSysReg(ID_AA64ISAR2_EL1, s3_0_c0_c6_2);
-GetSysReg(ID_AA64PFR0_EL1, s3_0_c0_c4_0);
-GetSysReg(ID_AA64PFR1_EL1, s3_0_c0_c4_1);
-GetSysReg(ID_AA64MMFR0_EL1, s3_0_c0_c7_0);
-GetSysReg(ID_AA64MMFR1_EL1, s3_0_c0_c7_1);
-GetSysReg(ID_AA64MMFR2_EL1, s3_0_c0_c7_2);
-
-static uint64_t ReadIDReg(HKEY Key, const char* Name, bool IsWine, uint64_t (*Fallback)()) {
-  uint64_t Value = ReadRegU64(Key, Name);
-  if (Value == 0 && IsWine) {
-    Value = Fallback();
-  }
-  return Value;
-}
 
 class CPUFeaturesFromRegistry final : public FEX::CPUFeatures {
 public:
-  CPUFeaturesFromRegistry(HKEY Key, bool IsWine) {
-    ISAR0.SetReg(ReadIDReg(Key, "CP 4030", IsWine, Get_ID_AA64ISAR0_EL1));
-    ISAR1.SetReg(ReadIDReg(Key, "CP 4031", IsWine, Get_ID_AA64ISAR1_EL1));
-    ISAR2.SetReg(ReadIDReg(Key, "CP 4032", IsWine, Get_ID_AA64ISAR2_EL1));
+  explicit CPUFeaturesFromRegistry(HKEY Key) {
+    ISAR0.SetReg(ReadRegU64(Key, "CP 4030"));
+    ISAR1.SetReg(ReadRegU64(Key, "CP 4031"));
+    ISAR2.SetReg(ReadRegU64(Key, "CP 4032"));
     ISAR3.SetReg(ReadRegU64(Key, "CP 4033"));
 
-    MMFR0.SetReg(ReadIDReg(Key, "CP 4038", IsWine, Get_ID_AA64MMFR0_EL1));
-    MMFR1.SetReg(ReadIDReg(Key, "CP 4039", IsWine, Get_ID_AA64MMFR1_EL1));
-    MMFR2.SetReg(ReadIDReg(Key, "CP 403A", IsWine, Get_ID_AA64MMFR2_EL1));
+    MMFR0.SetReg(ReadRegU64(Key, "CP 4038"));
+    MMFR1.SetReg(ReadRegU64(Key, "CP 4039"));
+    MMFR2.SetReg(ReadRegU64(Key, "CP 403A"));
     MMFR3.SetReg(ReadRegU64(Key, "CP 403B"));
 
-    PFR0.SetReg(ReadIDReg(Key, "CP 4020", IsWine, Get_ID_AA64PFR0_EL1));
-    PFR1.SetReg(ReadIDReg(Key, "CP 4021", IsWine, Get_ID_AA64PFR1_EL1));
+    PFR0.SetReg(ReadRegU64(Key, "CP 4020"));
+    PFR1.SetReg(ReadRegU64(Key, "CP 4021"));
     PFR2.SetReg(ReadRegU64(Key, "CP 4022"));
 
     ZFR0.SetReg(ReadRegU64(Key, "CP 4024"));
@@ -82,19 +64,19 @@ public:
   }
 };
 
-FEX::CPUFeatures FetchCPUFeatures(bool IsWine) {
+FEX::CPUFeatures FetchCPUFeatures() {
   HKEY Key = OpenProcessorKey(0);
   if (!Key) {
     ERROR_AND_DIE_FMT("Couldn't detect CPU features");
   }
 
-  CPUFeaturesFromRegistry Features(Key, IsWine);
+  CPUFeaturesFromRegistry Features(Key);
   RegCloseKey(Key);
   return Features;
 }
 
 FEXCore::HostFeatures CPUFeatures::FetchHostFeatures(bool IsWine, FEXCore::HostFeatures::HostTypeEnum HostType, uint32_t ProcessPID) {
-  FEX::CPUFeatures Features = FetchCPUFeatures(IsWine);
+  FEX::CPUFeatures Features = FetchCPUFeatures();
 
   HKEY Key = OpenProcessorKey(0);
   if (!Key) {
